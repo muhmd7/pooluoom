@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="ar">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>ملاحظات (مفكرة سرية)</title>
+  <style>
+    :root{font-family: "Segoe UI", Tahoma, Arial, sans-serif}
+    body{display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#f3f4f6}
+    .card{width:420px;background:#fff;border-radius:12px;box-shadow:0 6px 18px rgba(0,0,0,0.06);padding:18px}
+    h1{font-size:18px;margin:0 0 8px;color:#111}
+    .sub{font-size:12px;color:#666;margin-bottom:12px}
+    #messages{height:360px;overflow:auto;padding:10px;border-radius:8px;border:1px dashed #eee;background:#fafafa}
+    .msg{margin:6px 0;max-width:78%}
+    .mine{align-self:flex-end;text-align:right}
+    .other{align-self:flex-start;text-align:left}
+    .bubble{display:inline-block;padding:8px 10px;border-radius:8px;background:#e6f7ff;border:1px solid #d0efff}
+    .bubble.mine{background:#dfffdc;border:1px solid #cfffcf}
+    .meta{font-size:10px;color:#888;margin-top:4px}
+    .row{display:flex;gap:8px;margin-top:10px}
+    input[type=text]{flex:1;padding:10px;border-radius:8px;border:1px solid #ddd}
+    button{padding:10px 12px;border-radius:8px;border:0;background:#0b74ff;color:#fff;cursor:pointer}
+    #status{font-size:12px;color:#0b74ff;margin-left:8px}
+    .smallbtn{padding:6px 8px;font-size:12px;background:#eee;color:#333}
+    .hidden{display:none}
+    footer{font-size:11px;color:#999;margin-top:8px}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>مفكرة</h1>
+    <div class="sub">(واجهة مخفية — تبدو كمفكرة)</div>
+
+    <div id="messages" aria-live="polite"></div>
+
+    <div class="row">
+      <input id="textInput" type="text" placeholder="اكتب ملاحظة..." />
+      <button id="sendBtn">إرسال</button>
+    </div>
+
+    <div style="display:flex;gap:8px;margin-top:8px;align-items:center">
+      <button id="copyLink" class="smallbtn">انسخ رابط الغرفة</button>
+      <button id="clearBtn" class="smallbtn hidden">امسح المحادثة للطرفين</button>
+      <div style="flex:1"></div>
+      <div style="font-size:12px;color:#666">الوقت: بصيغة 12 ساعة (AM/PM)</div>
+    </div>
+
+    <footer>الرسائل محفوظة على الخادم فقط بعد إدخال كلمة السر الصحيحة.</footer>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from 'https://www.gstatic.com/firebasejs/9.22.2/firebase-app.js';
+    import { getDatabase, ref, push, set, onChildAdded, remove, onDisconnect } from 'https://www.gstatic.com/firebasejs/9.22.2/firebase-database.js';
+
+    const firebaseConfig = {
+      apiKey: "PASTE_API_KEY",
+      authDomain: "PASTE_AUTH_DOMAIN",
+      databaseURL: "PASTE_DATABASE_URL",
+      projectId: "PASTE_PROJECT_ID",
+      storageBucket: "",
+      messagingSenderId: "",
+      appId: ""
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+
+    const messagesDiv = document.getElementById('messages');
+    const textInput = document.getElementById('textInput');
+    const sendBtn = document.getElementById('sendBtn');
+    const copyLink = document.getElementById('copyLink');
+    const clearBtn = document.getElementById('clearBtn');
+
+    let roomId = 'defaultRoom';
+    let clientId = Math.random().toString(36).substring(2,9);
+    let unlocked = false;
+
+    function formatNow12(){
+      const d = new Date(); let h = d.getHours(); const m = d.getMinutes().toString().padStart(2,'0'); const ampm = h>=12? 'PM':'AM'; h=h%12;if(h===0)h=12; return `${h}:${m} ${ampm}`;
+    }
+
+    function addMessage(text, who, ts=null){
+      const el = document.createElement('div');
+      el.className = 'msg ' + (who==='me'?'mine':'other');
+      const bubble = document.createElement('div');
+      bubble.className = 'bubble ' + (who==='me'?'mine':'');
+      bubble.textContent = text;
+      el.appendChild(bubble);
+      const meta = document.createElement('div');
+      meta.className='meta';
+      meta.textContent = ts ? new Date(ts).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit', hour12:true}) : formatNow12();
+      el.appendChild(meta);
+      messagesDiv.appendChild(el);
+      messagesDiv.scrollTop = messagesDiv.scrollHeight;
+    }
+
+    function listenMessages(){
+      const chatRef = ref(db, `rooms/${roomId}/messages`);
+      onChildAdded(chatRef, (snap)=>{
+        const val = snap.val();
+        if(val.from!==clientId){
+          addMessage(val.text, 'other', val.ts);
+        }
+      });
+    }
+
+    function sendMessage(text){
+      if(!unlocked) return; // قبل كلمة السر لا ترسل
+      const chatRef = ref(db, `rooms/${roomId}/messages`);
+      const msg = {from: clientId, text, ts: Date.now()};
+      const newRef = push(chatRef);
+      set(newRef, msg);
+      addMessage(text, 'me', msg.ts);
+    }
+
+    sendBtn.addEventListener('click', ()=>{
+      const val = textInput.value.trim();
+      if(!val) return;
+
+      if(!unlocked && val==='e'){ // إدخال كلمة السر
+        unlocked=true;
+        listenMessages(); // الآن نستمع للرسائل القديمة
+        clearBtn.classList.remove('hidden');
+        textInput.value='';
+        alert('تم فتح المحادثة');
+        return;
+      }
+
+      if(!unlocked){
+        textInput.value=''; // أي شيء آخر قبل كلمة السر لا يفعل شيئًا
+        return;
+      }
+
+      sendMessage(val);
+      textInput.value='';
+    });
+
+    textInput.addEventListener('keydown', (e)=>{ if(e.key==='Enter') sendBtn.click(); });
+
+    clearBtn.addEventListener('click', async ()=>{
+      if(confirm('هل تريد مسح المحادثة للطرفين؟')){
+        await remove(ref(db, `rooms/${roomId}`));
+        messagesDiv.innerHTML='';
+      }
+    });
+
+    copyLink.addEventListener('click', ()=>{
+      navigator.clipboard.writeText(location.href).then(()=> alert('تم نسخ رابط الغرفة'));
+    });
+
+  </script>
+</body>
+</html>
